@@ -43,9 +43,31 @@ No `watch` on macOS? `brew install watch`, or `while true; do clear; scripts/tab
 5. **`yb_table_properties` can lag.** In testing it reported 6 tablets while `list_tablets` showed 12, because the YSQL layer caches table metadata. Treat `yb-admin list_tablets` as the truth.
 6. **Inserts kept going during splits.** No errors in the loader. Splits are online.
 
-## Try next
+## Try next: pre-split vs auto-split
 
-- Drop and recreate the table with `SPLIT INTO 12 TABLETS` and time the same 1M load. Pre-splitting avoids the single-tablet hot spot at the start. That's what you'd do for a known-large daily NACHA table.
+`scripts/create-payments.sh 12` recreates `payments` with 12 tablets (4 leaders per node) at creation time. `scripts/create-payments.sh` with no argument goes back to 1 tablet.
+
+Compare the two with the multi-threaded Java loader (experiment 6), because a single `psql` session can't show parallelism:
+
+```bash
+scripts/create-payments.sh 1  && ROWS=300000 THREADS=8 scripts/run-loader.sh
+scripts/create-payments.sh 12 && ROWS=300000 THREADS=8 scripts/run-loader.sh
+```
+
+**A surprise from the test run (4 vCPU, all 3 nodes on one machine):**
+
+| loader | 1 tablet | 12 tablets |
+|---|---|---|
+| `load-payments.sh` 1M rows, one session | ~26.8 s | ~25 s |
+| Java, 8 threads, batch 1000 | ~25k rows/s | ~17.5k rows/s |
+| Java, 8 threads, batch 1 | ~700 rows/s | ~640 rows/s |
+
+Pre-splitting was *slower* here. Why:
+
+1. **No extra hardware.** The 3 "nodes" share the same CPUs and disk. Spreading leaders across them adds network hops and Raft traffic, but no new CPU to do the work. On 3 real machines the 12-tablet table spreads the load over 3× the hardware.
+2. **A 1000-row batch on 12 tablets is a distributed transaction.** Its rows hash to all 12 tablets, so the commit needs provisional writes on every tablet plus a transaction-status record. On 1 tablet the same batch takes the single-shard fast path.
+
+**Takeaway:** pre-split for production tables you know will be big, on real separate nodes. Don't judge distribution from a laptop benchmark. And size transactions so they don't touch every tablet when they don't need to. For a NACHA loader, that suggests smaller batches, or batches grouped by key range.
 - Force a flush and see sizes: `source scripts/env.sh; ybadmin flush_table ysql.yugabyte payments`.
 
 ## NACHA mapping

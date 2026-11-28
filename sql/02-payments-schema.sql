@@ -8,6 +8,13 @@
 --                         credit the customer (BOOK).
 -- debit_mop / credit_mop: method of payment for each leg. BOOK = internal ledger posting,
 --                         NACHA = moves through the ACH network (Fed/EPN) in a NACHA file.
+-- Tablet count at creation: psql variable :tablets, default 1 (watch auto-splitting).
+-- Pre-split instead with:  scripts/create-payments.sh 12
+\if :{?tablets}
+\else
+  \set tablets 1
+\endif
+
 DROP TABLE IF EXISTS payments;
 CREATE TABLE payments (
   payment_id        bigint      NOT NULL,
@@ -26,6 +33,6 @@ CREATE TABLE payments (
   status            varchar(12) NOT NULL DEFAULT 'RECEIVED',
   created_at        timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (payment_id HASH)
-) SPLIT INTO 1 TABLETS;
+) SPLIT INTO :tablets TABLETS;
 
 SELECT num_tablets FROM yb_table_properties('payments'::regclass);
