@@ -19,7 +19,7 @@ scripts/tablets.sh originators
 2. **`yb_hash_code(originator_id)`**: every key hashes into 0 to 65535. Each tablet owns a contiguous range of that space.
 3. **`scripts/tablets.sh originators`** (wraps `yb-admin list_tablets ysql.yugabyte originators 0`): one row per tablet with its hash range, like `[0x0000, 0x5554]`, and its leader. The "Leaders per node" footer should show one leader on each node. The load balancer spreads leaders.
 4. Match the two up. Key 3 hashes to about 2116 (0x0844), so it lives in the `[0x0000, 0x5554]` tablet.
-5. **Master UI** at http://localhost:7000:
+5. **Master UI** at http://localhost:7010:
    - *Tables* → `originators` shows the tablets and, for each, the replicas with the LEADER/FOLLOWER role.
    - *Tablet Servers* shows per-node tablet and leader counts (user + system tablets).
 6. **TServer UI** at http://localhost:9000/tablets lists the tablet *peers* that live on yb-1. Every node hosts a replica of every tablet (RF3 on 3 nodes), but each node leads only some.
