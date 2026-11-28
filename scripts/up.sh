@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/env.sh
+[ -f .env ] && set -a && source .env && set +a
 
 docker compose up -d
 
@@ -30,7 +31,7 @@ ybadmin list_all_tablet_servers | awk 'NR>1 {print $2, $4}'
 cat <<MSG
 
 Cluster is up (RF3, one replica per zone).
-  Master UI      http://localhost:7000
+  Master UI      http://localhost:${YB1_MASTER_UI_PORT:-7000}
   TServer UI     http://localhost:9000   (yb-2: 9001, yb-3: 9002)
   yugabyted UI   http://localhost:15433
   YSQL           localhost:5433 / 5434 / 5435   user=yugabyte db=yugabyte, no password

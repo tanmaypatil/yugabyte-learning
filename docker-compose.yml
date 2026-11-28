@@ -32,7 +32,7 @@ services:
       --cloud_location=lab.region1.zone1 --fault_tolerance=zone
       --master_flags="$$MASTER_FLAGS" --tserver_flags="$$TSERVER_FLAGS"'
     ports:
-      - "7000:7000"    # master UI
+      - "${YB1_MASTER_UI_PORT:-7000}:7000"    # master UI (macOS AirPlay Receiver also uses 7000)
       - "9000:9000"    # tserver UI
       - "15433:15433"  # yugabyted UI
       - "5433:5433"    # YSQL

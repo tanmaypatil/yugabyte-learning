@@ -87,5 +87,6 @@ The image is pinned (`yugabytedb/yugabyte:2025.2.9.1-b3`). Change `YB_IMAGE` in 
 ## Troubleshooting
 
 - **`up.sh` says not ready**: `docker compose logs yb-2` (or `yb-3`). Usually Docker is short on memory. Raise Docker Desktop's limit or lower `YB_MEM_LIMIT`.
-- **Port already in use**: something else is on 5433 or 7000. Stop it, or change the host side of the port in `docker-compose.yml`.
+- **`bind: address already in use` on port 7000 (macOS)**: AirPlay Receiver owns port 7000. Turn it off (System Settings → General → AirDrop & Handoff → AirPlay Receiver), or put `YB1_MASTER_UI_PORT=7010` in `.env` and use http://localhost:7010. Then `scripts/teardown.sh && scripts/up.sh`.
+- **Other port in use**: `lsof -nP -iTCP:<port> -sTCP:LISTEN` shows who has it. Stop it, or change the host side of the port in `docker-compose.yml`.
 - **Start over**: `scripts/teardown.sh && scripts/up.sh`.
