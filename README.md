@@ -10,7 +10,7 @@ Everything is disposable. `scripts/up.sh` builds the cluster in about a minute a
 
 - Docker Desktop (or OrbStack / Colima) with **at least 6 GB of memory** for Docker. On a 16 GB MacBook Air, 8 GB is comfortable. Apple Silicon and Intel both work (the image is multi-arch).
 - ~3 GB disk for the image.
-- Ports 5433 to 5435, 7000 to 7002, 9000 to 9002 and 15433 free.
+- Ports 5433 to 5435, 7001, 7002, 7010, 9000 to 9002 and 15433 free.
 
 On an 8 GB Mac, set `YB_MEM_LIMIT=1500m` in `.env` (copy `.env.example`) and close other apps.
 
@@ -27,7 +27,7 @@ scripts/teardown.sh                   # removes containers, network, data
 
 | What | Where |
 |---|---|
-| Master UI (tables, tablets, tservers) | http://localhost:7000 |
+| Master UI (tables, tablets, tservers) | http://localhost:7010 (yb-2 on 7001, yb-3 on 7002) |
 | TServer UI (yb-1; yb-2 on 9001, yb-3 on 9002) | http://localhost:9000 |
 | yugabyted UI | http://localhost:15433 |
 | YSQL (PostgreSQL wire) | `localhost:5433` (yb-1), `5434` (yb-2), `5435` (yb-3), user `yugabyte`, db `yugabyte`, no password |
@@ -38,7 +38,7 @@ Do them in order. Each guide says what to run, what to look at, and how it maps 
 
 | # | Guide | You learn |
 |---|---|---|
-| 1 | [Tablets and leaders](experiments/01-tablets-and-leaders.md) | Hash sharding, tablets, Raft leaders, the 7000 UI, `yb-admin list_tablets`, `yb_table_properties` |
+| 1 | [Tablets and leaders](experiments/01-tablets-and-leaders.md) | Hash sharding, tablets, Raft leaders, the master UI, `yb-admin list_tablets`, `yb_table_properties` |
 | 2 | [Auto tablet splitting](experiments/02-auto-tablet-splitting.md) | A 1-tablet `payments` table growing to 12 tablets under 1M rows |
 | 3 | [Node failure](experiments/03-node-failure.md) | Leader failover, the stall it causes, majority loss |
 | 4 | [EXPLAIN (ANALYZE, DIST)](experiments/04-explain-analyze-dist.md) | Storage RPCs per plan, hash vs range, covering indexes |
@@ -87,6 +87,6 @@ The image is pinned (`yugabytedb/yugabyte:2025.2.9.1-b3`). Change `YB_IMAGE` in 
 ## Troubleshooting
 
 - **`up.sh` says not ready**: `docker compose logs yb-2` (or `yb-3`). Usually Docker is short on memory. Raise Docker Desktop's limit or lower `YB_MEM_LIMIT`.
-- **`bind: address already in use` on port 7000 (macOS)**: AirPlay Receiver owns port 7000. Turn it off (System Settings → General → AirDrop & Handoff → AirPlay Receiver), or put `YB1_MASTER_UI_PORT=7010` in `.env` and use http://localhost:7010. Then `scripts/teardown.sh && scripts/up.sh`.
+- **Why 7010 and not 7000?** YugabyteDB's master UI listens on 7000 inside the container, but macOS AirPlay Receiver owns port 7000 on the Mac, so yb-1's UI is published on 7010. Change it with `YB1_MASTER_UI_PORT` in `.env`.
 - **Other port in use**: `lsof -nP -iTCP:<port> -sTCP:LISTEN` shows who has it. Stop it, or change the host side of the port in `docker-compose.yml`.
 - **Start over**: `scripts/teardown.sh && scripts/up.sh`.

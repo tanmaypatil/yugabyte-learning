@@ -19,7 +19,7 @@ Defaults split at 512 MB per tablet in the low phase, and at 10 GB in the high p
 
 It also sets the tserver flag `memstore_size_mb=8` (default 128). Splitting only looks at **SST file size on disk**, and rows sitting in the memtable don't count. Small memtables flush quickly.
 
-Check what is live: http://localhost:7000/varz (search `tablet_split`).
+Check what is live: http://localhost:7010/varz (search `tablet_split`).
 
 ## Run
 
