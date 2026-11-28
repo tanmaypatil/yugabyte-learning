@@ -112,8 +112,8 @@ public final class PaymentsLoader {
                     boolean rtn = id % 20 == 0, inbound = id % 5 == 0;
                     ps.setLong(1, id);
                     ps.setString(2, rtn ? "NACHA_RTN" : inbound ? "NACHA_DD" : "NACHA_CT");
-                    ps.setString(3, inbound ? "ACH" : "BOOK");   // debit_mop
-                    ps.setString(4, inbound ? "BOOK" : "ACH");   // credit_mop
+                    ps.setString(3, inbound ? "NACHA" : "BOOK");   // debit_mop
+                    ps.setString(4, inbound ? "BOOK" : "NACHA");   // credit_mop
                     ps.setLong(5, 1 + id / 100_000);
                     ps.setInt(6, (int) (1 + (id % 100_000) / 1000));
                     ps.setString(7, "01100001" + String.format("%07d", id % 10_000_000));

@@ -1,19 +1,19 @@
 -- Experiment 2: a payments table that starts as ONE tablet, so you can watch it split.
 --
 -- payment_type: NACHA_CT  credit transfer. Our customer pays out: debit their account (BOOK),
---                         credit goes out over ACH.
---               NACHA_DD  direct debit. Our customer collects: debit comes in over ACH,
+--                         credit goes out in a NACHA file.
+--               NACHA_DD  direct debit. Our customer collects: debit arrives in a NACHA file,
 --                         credit their account (BOOK).
---               NACHA_RTN return of an earlier credit: money comes back over ACH,
+--               NACHA_RTN return of an earlier credit: money comes back in a NACHA file,
 --                         credit the customer (BOOK).
 -- debit_mop / credit_mop: method of payment for each leg. BOOK = internal ledger posting,
---                         ACH = moves through the ACH network (Fed/EPN).
+--                         NACHA = moves through the ACH network (Fed/EPN) in a NACHA file.
 DROP TABLE IF EXISTS payments;
 CREATE TABLE payments (
   payment_id        bigint      NOT NULL,
   payment_type      varchar(10) NOT NULL CHECK (payment_type IN ('NACHA_CT', 'NACHA_DD', 'NACHA_RTN')),
-  debit_mop         varchar(4)  NOT NULL CHECK (debit_mop  IN ('ACH', 'BOOK')),
-  credit_mop        varchar(4)  NOT NULL CHECK (credit_mop IN ('ACH', 'BOOK')),
+  debit_mop         varchar(5)  NOT NULL CHECK (debit_mop  IN ('NACHA', 'BOOK')),
+  credit_mop        varchar(5)  NOT NULL CHECK (credit_mop IN ('NACHA', 'BOOK')),
   file_id           bigint      NOT NULL,     -- one NACHA file
   batch_number      int         NOT NULL,     -- batch header within the file
   trace_number      char(15)    NOT NULL,     -- ODFI routing (8) + sequence (7)

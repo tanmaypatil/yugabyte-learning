@@ -5,8 +5,8 @@ INSERT INTO payments (payment_id, payment_type, debit_mop, credit_mop, file_id, 
                       receiving_dfi, dfi_account, amount_cents, individual_name, created_at)
 SELECT id,
        CASE WHEN id % 20 = 0 THEN 'NACHA_RTN' WHEN id % 5 = 0 THEN 'NACHA_DD' ELSE 'NACHA_CT' END,
-       CASE WHEN id % 5 = 0 THEN 'ACH'  ELSE 'BOOK' END,   -- DD and RTN: money arrives over ACH
-       CASE WHEN id % 5 = 0 THEN 'BOOK' ELSE 'ACH'  END,   -- CT: money leaves over ACH
+       CASE WHEN id % 5 = 0 THEN 'NACHA' ELSE 'BOOK' END,   -- DD and RTN: money arrives in a NACHA file
+       CASE WHEN id % 5 = 0 THEN 'BOOK' ELSE 'NACHA' END,   -- CT: money leaves in a NACHA file
        1 + id / 100000,                                   -- 100k payments per file
        1 + (id % 100000) / 1000,                          -- 1k entries per batch
        '01100001' || lpad((id % 10000000)::text, 7, '0'),
