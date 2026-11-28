@@ -33,6 +33,11 @@ CREATE INDEX payments_file_batch_cov_idx
 EXPLAIN (ANALYZE, DIST, COSTS OFF)
 SELECT payment_id, amount_cents FROM payments WHERE file_id = 3 AND batch_number = 7;
 
+-- G. Count by payment type: no index, so a full scan with the GROUP BY pushed down per tablet.
+EXPLAIN (ANALYZE, DIST, COSTS OFF)
+SELECT payment_type, debit_mop, credit_mop, count(*), sum(amount_cents)
+FROM payments GROUP BY 1, 2, 3;
+
 -- F. The NACHA batch control total: sum per batch, pushed down to storage.
 EXPLAIN (ANALYZE, DIST, COSTS OFF)
 SELECT batch_number, count(*), sum(amount_cents)

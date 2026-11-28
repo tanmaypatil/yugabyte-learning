@@ -28,9 +28,10 @@ import java.util.List;
 public final class PaymentsLoader {
 
     private static final String INSERT = """
-        INSERT INTO payments (payment_id, file_id, batch_number, trace_number, transaction_code,
-                              receiving_dfi, dfi_account, amount_cents, individual_name)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO payments (payment_id, payment_type, debit_mop, credit_mop, file_id, batch_number,
+                              trace_number, transaction_code, receiving_dfi, dfi_account,
+                              amount_cents, individual_name)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """;
 
     public static void main(String[] args) throws Exception {
@@ -107,15 +108,20 @@ public final class PaymentsLoader {
         for (int attempt = 1; ; attempt++) {
             try {
                 for (long id = from; id <= to; id++) {
+                    // Same mix as sql/02-load.sql: 5% RTN, 15% DD, 80% CT.
+                    boolean rtn = id % 20 == 0, inbound = id % 5 == 0;
                     ps.setLong(1, id);
-                    ps.setLong(2, 1 + id / 100_000);
-                    ps.setInt(3, (int) (1 + (id % 100_000) / 1000));
-                    ps.setString(4, "01100001" + String.format("%07d", id % 10_000_000));
-                    ps.setShort(5, (short) (id % 5 == 0 ? 27 : 22));
-                    ps.setString(6, String.format("%09d", (id * 7919) % 999_999_999));
-                    ps.setString(7, String.format("%012d", (id * 104_729) % 99_999_999_999L));
-                    ps.setLong(8, (id * 37) % 500_000 + 100);
-                    ps.setString(9, "CUSTOMER " + (id % 100_000));
+                    ps.setString(2, rtn ? "NACHA_RTN" : inbound ? "NACHA_DD" : "NACHA_CT");
+                    ps.setString(3, inbound ? "NACHA" : "BOOK");   // debit_mop
+                    ps.setString(4, inbound ? "BOOK" : "NACHA");   // credit_mop
+                    ps.setLong(5, 1 + id / 100_000);
+                    ps.setInt(6, (int) (1 + (id % 100_000) / 1000));
+                    ps.setString(7, "01100001" + String.format("%07d", id % 10_000_000));
+                    ps.setShort(8, (short) (rtn ? 21 : inbound ? 27 : 22));
+                    ps.setString(9, String.format("%09d", (id * 7919) % 999_999_999));
+                    ps.setString(10, String.format("%012d", (id * 104_729) % 99_999_999_999L));
+                    ps.setLong(11, (id * 37) % 500_000 + 100);
+                    ps.setString(12, "CUSTOMER " + (id % 100_000));
                     ps.addBatch();
                 }
                 ps.executeBatch();
