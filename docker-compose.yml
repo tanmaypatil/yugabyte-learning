@@ -1,0 +1,72 @@
+# 3-node YugabyteDB cluster (RF3) for local experiments.
+# Each node sits in its own "zone" so yugabyted can place one replica per node.
+# Lowered tablet-split thresholds are on by default: see experiments/02-auto-tablet-splitting.md.
+name: yblab
+
+x-yb-node: &yb-node
+  image: ${YB_IMAGE:-yugabytedb/yugabyte:2025.2.9.1-b3}
+  mem_limit: ${YB_MEM_LIMIT:-2g}
+  restart: "no"
+  networks: [yblab-net]
+  healthcheck:
+    test: ["CMD-SHELL", "bin/ysqlsh -h \"$$HOSTNAME\" -c 'select 1' >/dev/null 2>&1"]
+    interval: 5s
+    timeout: 5s
+    retries: 60
+    start_period: 20s
+  environment:
+    # Master flags: make auto-splitting visible at lab scale (defaults are 512 MB / 10 GB).
+    MASTER_FLAGS: >-
+      enable_automatic_tablet_splitting=true,tablet_split_low_phase_size_threshold_bytes=4194304,tablet_split_high_phase_size_threshold_bytes=16777216,tablet_split_low_phase_shard_count_per_node=4,tablet_split_high_phase_shard_count_per_node=8,tablet_force_split_threshold_bytes=67108864
+    # TServer flags: small memtables so data reaches SST files (splitting only counts SST size).
+    TSERVER_FLAGS: >-
+      memstore_size_mb=8,yb_enable_read_committed_isolation=true
+
+services:
+  yb-1:
+    <<: *yb-node
+    container_name: yb-1
+    hostname: yb-1
+    command: >
+      bash -c 'bin/yugabyted start --background=false --advertise_address=yb-1
+      --cloud_location=lab.region1.zone1 --fault_tolerance=zone
+      --master_flags="$$MASTER_FLAGS" --tserver_flags="$$TSERVER_FLAGS"'
+    ports:
+      - "${YB1_MASTER_UI_PORT:-7000}:7000"    # master UI (macOS AirPlay Receiver also uses 7000)
+      - "9000:9000"    # tserver UI
+      - "15433:15433"  # yugabyted UI
+      - "5433:5433"    # YSQL
+
+  yb-2:
+    <<: *yb-node
+    container_name: yb-2
+    hostname: yb-2
+    depends_on:
+      yb-1: { condition: service_healthy }
+    command: >
+      bash -c 'bin/yugabyted start --background=false --advertise_address=yb-2 --join=yb-1
+      --cloud_location=lab.region1.zone2 --fault_tolerance=zone
+      --master_flags="$$MASTER_FLAGS" --tserver_flags="$$TSERVER_FLAGS"'
+    ports:
+      - "7001:7000"
+      - "9001:9000"
+      - "5434:5433"
+
+  yb-3:
+    <<: *yb-node
+    container_name: yb-3
+    hostname: yb-3
+    depends_on:
+      yb-2: { condition: service_healthy }   # yugabyted joins must be one at a time
+    command: >
+      bash -c 'bin/yugabyted start --background=false --advertise_address=yb-3 --join=yb-1
+      --cloud_location=lab.region1.zone3 --fault_tolerance=zone
+      --master_flags="$$MASTER_FLAGS" --tserver_flags="$$TSERVER_FLAGS"'
+    ports:
+      - "7002:7000"
+      - "9002:9000"
+      - "5435:5433"
+
+networks:
+  yblab-net:
+    name: yblab-net
