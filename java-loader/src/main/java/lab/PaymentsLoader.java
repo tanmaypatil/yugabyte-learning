@@ -1,0 +1,157 @@
+package lab;
+
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.LongAdder;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Loads synthetic NACHA entry-detail rows into the experiment-2 payments table.
+ *
+ * Uses the YugabyteDB smart driver with load-balance=true, so connections spread
+ * across all tservers, and prints which node each connection landed on.
+ *
+ * Config via env: YB_URL, ROWS (default 1_000_000), THREADS (8), BATCH (1000).
+ */
+public final class PaymentsLoader {
+
+    private static final String INSERT = """
+        INSERT INTO payments (payment_id, file_id, batch_number, trace_number, transaction_code,
+                              receiving_dfi, dfi_account, amount_cents, individual_name)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """;
+
+    public static void main(String[] args) throws Exception {
+        String url = env("YB_URL",
+            "jdbc:yugabytedb://yb-1:5433,yb-2:5433,yb-3:5433/yugabyte?load-balance=true&reWriteBatchedInserts=true");
+        long rows = Long.parseLong(env("ROWS", "1000000"));
+        int threads = Integer.parseInt(env("THREADS", "8"));
+        int batch = Integer.parseInt(env("BATCH", "1000"));
+
+        HikariConfig cfg = new HikariConfig();
+        cfg.setDriverClassName("com.yugabyte.Driver");
+        cfg.setJdbcUrl(url);
+        cfg.setUsername("yugabyte");
+        cfg.setPassword(env("YB_PASSWORD", ""));  // lab cluster runs without auth
+        cfg.setMaximumPoolSize(threads);
+        cfg.setMinimumIdle(threads);
+
+        try (HikariDataSource ds = new HikariDataSource(cfg)) {
+            long start = maxId(ds);
+            System.out.printf("Loading %,d rows from payment_id %,d with %d threads, batch %d%n",
+                rows, start + 1, threads, batch);
+
+            AtomicLong next = new AtomicLong(start + 1);
+            long end = start + rows;
+            LongAdder done = new LongAdder();
+            LongAdder retries = new LongAdder();
+            Map<String, LongAdder> perNode = new ConcurrentHashMap<>();
+
+            ExecutorService pool = Executors.newFixedThreadPool(threads);
+            long t0 = System.nanoTime();
+            List<Future<?>> futures = new ArrayList<>();
+            for (int t = 0; t < threads; t++) {
+                futures.add(pool.submit(() -> {
+                    try (Connection c = ds.getConnection()) {
+                        String node = serverAddr(c);
+                        c.setAutoCommit(false);
+                        try (PreparedStatement ps = c.prepareStatement(INSERT)) {
+                            long from;
+                            while ((from = next.getAndAdd(batch)) <= end) {
+                                long to = Math.min(from + batch - 1, end);
+                                insertWithRetry(c, ps, from, to, retries);
+                                long n = to - from + 1;
+                                done.add(n);
+                                perNode.computeIfAbsent(node, k -> new LongAdder()).add(n);
+                            }
+                        }
+                    }
+                    return null;
+                }));
+            }
+            Thread progress = Thread.ofVirtual().start(() -> {
+                try {
+                    while (true) {
+                        Thread.sleep(2000);
+                        double s = (System.nanoTime() - t0) / 1e9;
+                        System.out.printf("  %,d rows  %.0f rows/s%n", done.sum(), done.sum() / s);
+                    }
+                } catch (InterruptedException ignored) { }
+            });
+            for (Future<?> f : futures) f.get();
+            pool.shutdown();
+            progress.interrupt();
+
+            double secs = (System.nanoTime() - t0) / 1e9;
+            System.out.printf("Done: %,d rows in %.1fs = %,.0f rows/s, %d retried batches%n",
+                done.sum(), secs, done.sum() / secs, retries.sum());
+            System.out.println("Rows written per node the connection landed on:");
+            perNode.forEach((k, v) -> System.out.printf("  %-10s %,d%n", k, v.sum()));
+        }
+    }
+
+    private static void insertWithRetry(Connection c, PreparedStatement ps, long from, long to,
+                                        LongAdder retries) throws Exception {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                for (long id = from; id <= to; id++) {
+                    ps.setLong(1, id);
+                    ps.setLong(2, 1 + id / 100_000);
+                    ps.setInt(3, (int) (1 + (id % 100_000) / 1000));
+                    ps.setString(4, "01100001" + String.format("%07d", id % 10_000_000));
+                    ps.setShort(5, (short) (id % 5 == 0 ? 27 : 22));
+                    ps.setString(6, String.format("%09d", (id * 7919) % 999_999_999));
+                    ps.setString(7, String.format("%012d", (id * 104_729) % 99_999_999_999L));
+                    ps.setLong(8, (id * 37) % 500_000 + 100);
+                    ps.setString(9, "CUSTOMER " + (id % 100_000));
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+                c.commit();
+                return;
+            } catch (java.sql.SQLException e) {
+                c.rollback();
+                ps.clearBatch();
+                // 40001 serialization failure / 40P01 deadlock: safe to retry the whole batch.
+                String state = e.getSQLState();
+                boolean retryable = "40001".equals(state) || "40P01".equals(state);
+                if (!retryable || attempt >= 5) throw e;
+                retries.increment();
+                Thread.sleep(50L * attempt);
+            }
+        }
+    }
+
+    private static long maxId(HikariDataSource ds) throws Exception {
+        try (Connection c = ds.getConnection(); Statement s = c.createStatement();
+             ResultSet rs = s.executeQuery("SELECT coalesce(max(payment_id), 0) FROM payments")) {
+            rs.next();
+            return rs.getLong(1);
+        }
+    }
+
+    private static String serverAddr(Connection c) throws Exception {
+        try (Statement s = c.createStatement();
+             ResultSet rs = s.executeQuery("SELECT host(inet_server_addr())")) {
+            rs.next();
+            return rs.getString(1);
+        }
+    }
+
+    private static String env(String k, String def) {
+        String v = System.getenv(k);
+        return v == null || v.isBlank() ? def : v;
+    }
+}
