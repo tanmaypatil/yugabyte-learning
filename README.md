@@ -44,6 +44,10 @@ Do them in order. Each guide says what to run, what to look at, and how it maps 
 | 4 | [EXPLAIN (ANALYZE, DIST)](experiments/04-explain-analyze-dist.md) | Storage RPCs per plan, hash vs range, covering indexes |
 | 5 | [Hot-row contention](experiments/05-hot-row-contention.md) | Clearing-account updates per payment (~30 TPS) vs summary posting (~400 TPS) |
 | 6 | [Java smart-driver loader](experiments/06-java-smart-driver-loader.md) (optional) | `jdbc-yugabytedb` load balancing, batching, retries |
+| 7 | [Geo-partitioning](experiments/07-geo-partitioning.md) | Tablespaces, leader preference, data residency, home region per originator |
+| 8 | [Colocated tables](experiments/08-colocation.md) | Many small reference tables in one tablet |
+| 9 | [Outbox + CDC](experiments/09-cdc-outbox.md) | Transactional outbox, logical replication slots, replay |
+| 10 | [Backup and PITR](experiments/10-backup-pitr.md) | Snapshot schedules, restore to a timestamp, `ysql_dump` |
 
 Numbers in the guides come from a test run on a 4 vCPU Linux box. Yours will differ; the shape should not.
 
@@ -59,6 +63,8 @@ scripts/
   tablets.sh            tablets + leader of each + leaders per node
   load-payments.sh      server-side bulk load of N payments
   hot-row.sh            experiment 5 benchmark (ysql_bench)
+  create-payments.sh    (re)create payments with N tablets
+  cdc-watch.sh          experiment 9 change stream viewer
   run-loader.sh         experiment 6 Java loader, run inside the Docker network
 sql/                    SQL used by the experiments
 experiments/            the guides
