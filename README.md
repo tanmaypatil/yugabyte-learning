@@ -49,6 +49,8 @@ Do them in order. Each guide says what to run, what to look at, and how it maps 
 | 9 | [Outbox + CDC](experiments/09-cdc-outbox.md) | Transactional outbox, logical replication slots, replay |
 | 10 | [Backup and PITR](experiments/10-backup-pitr.md) | Snapshot schedules, restore to a timestamp, `ysql_dump` |
 
+**After the experiments:** read [YugabyteDB vs PostgreSQL](docs/yugabyte-vs-postgres.md). It covers every difference the lab shows, rules of thumb, and assignments.
+
 Numbers in the guides come from a test run on a 4 vCPU Linux box. Yours will differ; the shape should not.
 
 ## Layout
