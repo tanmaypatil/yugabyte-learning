@@ -10,12 +10,13 @@ You get scale-out writes, zero-data-loss failover and multi-region. You pay for 
 
 | | PostgreSQL (incl. Patroni / RDS Multi-AZ / Aurora) | YugabyteDB | See |
 |---|---|---|---|
+| | *Both have the client → database network hop. The rows below are about what happens inside the database after a query arrives.* | | |
 | **Writers** | One primary. Standbys or replicas only read. | Every node leads some tablets, so every node takes writes. Write capacity grows with nodes. | Exp 1, 2 (leaders 4/4/5) |
 | **Data placement** | Whole database on one machine | Tables split into tablets (hash or range), spread over nodes | Exp 1, 2 |
 | **Replication** | Async or sync streaming to standbys, usually async | Raft per tablet: a commit needs a majority (2 of 3), so there's no data loss on one failure | Exp 3 |
 | **Failover** | External tooling (Patroni, RDS) promotes a standby | Built in, per tablet. ~16 s stall in this lab, no errors | Exp 3 |
 | **Primary key** | B-tree, ordered: ranges are cheap | Default `HASH` on the first column: **ranges scan everything** | Exp 4B |
-| **Index lookup** | Index and heap on the same disk | Index is its own sharded table: a **network hop**, often to another node | Exp 4D |
+| **Index lookup** | After the query arrives: index page + heap page read locally, in the same process (microseconds) | After the query arrives: an **internal RPC** to the index tablet's leader, then another to the table tablet's leader, often on other nodes (~0.5-2 ms each). `DIST` counts these | Exp 4D |
 | **Covering indexes** | Nice to have | Important: they remove a cross-node hop (12 tablets → 1 here) | Exp 4E′ |
 | **Result fetching** | Streams rows locally | Pages of ~1024 rows per RPC (`yb_fetch_row_limit`) | Exp 4F |
 | **Multi-row transaction** | Local | Touches many tablets, so it's a distributed transaction (provisional records + status tablet) | Exp 2 pre-split, Exp 6 |
