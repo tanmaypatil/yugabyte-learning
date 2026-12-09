@@ -23,7 +23,9 @@ import java.util.List;
  * Uses the YugabyteDB smart driver with load-balance=true, so connections spread
  * across all tservers, and prints which node each connection landed on.
  *
- * Config via env: YB_URL, ROWS (default 1_000_000), THREADS (8), BATCH (1000).
+ * Config via env: YB_URL, ROWS (default 1_000_000), THREADS (8), BATCH (1000),
+ * SHAPE (narrow | wide | split | hybrid). narrow = the 12-column payments table (experiment 6);
+ * wide, split and hybrid are the experiment 6b shapes (see WideRows).
  */
 public final class PaymentsLoader {
 
@@ -40,6 +42,7 @@ public final class PaymentsLoader {
         long rows = Long.parseLong(env("ROWS", "1000000"));
         int threads = Integer.parseInt(env("THREADS", "8"));
         int batch = Integer.parseInt(env("BATCH", "1000"));
+        String shape = env("SHAPE", "narrow");
 
         HikariConfig cfg = new HikariConfig();
         cfg.setDriverClassName("com.yugabyte.Driver");
@@ -50,9 +53,11 @@ public final class PaymentsLoader {
         cfg.setMinimumIdle(threads);
 
         try (HikariDataSource ds = new HikariDataSource(cfg)) {
-            long start = maxId(ds);
-            System.out.printf("Loading %,d rows from payment_id %,d with %d threads, batch %d%n",
-                rows, start + 1, threads, batch);
+            WideRows wide = shape.equals("narrow") ? null : WideRows.load(ds, shape);
+            long start = maxId(ds, wide == null ? "payments" : wide.mainTable());
+            System.out.printf("Loading %,d rows (%s) from payment_id %,d with %d threads, batch %d%n",
+                rows, shape, start + 1, threads, batch);
+            if (wide != null) wide.loadHeaders(ds, start + 1, start + rows);
 
             AtomicLong next = new AtomicLong(start + 1);
             long end = start + rows;
@@ -68,11 +73,14 @@ public final class PaymentsLoader {
                     try (Connection c = ds.getConnection()) {
                         String node = serverAddr(c);
                         c.setAutoCommit(false);
-                        try (PreparedStatement ps = c.prepareStatement(INSERT)) {
+                        try (PreparedStatement ps = c.prepareStatement(wide == null ? INSERT : wide.mainInsert());
+                             PreparedStatement ps2 = wide == null || wide.detailInsert() == null
+                                 ? null : c.prepareStatement(wide.detailInsert())) {
                             long from;
                             while ((from = next.getAndAdd(batch)) <= end) {
                                 long to = Math.min(from + batch - 1, end);
-                                insertWithRetry(c, ps, from, to, retries);
+                                if (wide == null) insertWithRetry(c, ps, from, to, retries);
+                                else wide.insertWithRetry(c, ps, ps2, from, to, retries);
                                 long n = to - from + 1;
                                 done.add(n);
                                 perNode.computeIfAbsent(node, k -> new LongAdder()).add(n);
@@ -140,9 +148,9 @@ public final class PaymentsLoader {
         }
     }
 
-    private static long maxId(HikariDataSource ds) throws Exception {
+    private static long maxId(HikariDataSource ds, String table) throws Exception {
         try (Connection c = ds.getConnection(); Statement s = c.createStatement();
-             ResultSet rs = s.executeQuery("SELECT coalesce(max(payment_id), 0) FROM payments")) {
+             ResultSet rs = s.executeQuery("SELECT coalesce(max(payment_id), 0) FROM " + table)) {
             rs.next();
             return rs.getLong(1);
         }
@@ -156,7 +164,7 @@ public final class PaymentsLoader {
         }
     }
 
-    private static String env(String k, String def) {
+    static String env(String k, String def) {
         String v = System.getenv(k);
         return v == null || v.isBlank() ? def : v;
     }
