@@ -16,7 +16,7 @@ Code: `java-loader/src/main/java/lab/PaymentsLoader.java`.
 
 - URL `jdbc:yugabytedb://yb-1:5433,yb-2:5433,yb-3:5433/yugabyte?load-balance=true&reWriteBatchedInserts=true`
 - HikariCP pool of `THREADS` connections; each thread commits `BATCH` rows per transaction.
-- Retries a batch on SQLSTATE `40001`/`40P01` (up to 5 times) with backoff.
+- Retries a batch on transient errors (`40001`, `40P01`, server-side `XX`/`57`/`58`) up to 10 times with backoff, and replaces a connection whose node went away (`08xxx`). Every INSERT is `ON CONFLICT (payment_id) DO NOTHING`, so a replayed batch can't double-insert. Experiment 11 tests this with a node kill.
 
 ## What to look at
 
@@ -28,4 +28,4 @@ Code: `java-loader/src/main/java/lab/PaymentsLoader.java`.
 
 ## NACHA mapping
 
-This is the skeleton of the pipeline's "load entry details" stage: idempotent batches keyed by `payment_id`, a retry policy for serialization errors, and a pool spread over nodes. In the real pipeline, make retries safe with `INSERT ... ON CONFLICT (payment_id) DO NOTHING` so a replayed batch after a timeout can't double-insert.
+This is the skeleton of the pipeline's "load entry details" stage: idempotent batches keyed by `payment_id`, a retry policy for serialization errors, and a pool spread over nodes. The loader makes retries safe with `INSERT ... ON CONFLICT (payment_id) DO NOTHING`: a batch replayed after a timeout, whose first attempt may have committed, can't double-insert.

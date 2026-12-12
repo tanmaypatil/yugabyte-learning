@@ -71,6 +71,49 @@ services:
       - "9002:9000"
       - "5435:5433"
 
+  # ---- Experiment 11: monitoring (only with `scripts/up.sh --monitoring`) ----
+  prometheus:
+    image: prom/prometheus:v2.53.2
+    container_name: yblab-prometheus
+    profiles: [monitoring]
+    mem_limit: 512m
+    networks: [yblab-net]
+    command: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.retention.time=1d]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: yblab-grafana
+    profiles: [monitoring]
+    mem_limit: 256m
+    networks: [yblab-net]
+    environment:
+      # Local lab only: no login, anonymous admin.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/yblab.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+
+  # Per-container CPU, memory, disk and network from the Docker API (cAdvisor-style names).
+  docker-stats:
+    image: python:3.12-alpine
+    container_name: yblab-docker-stats
+    profiles: [monitoring]
+    mem_limit: 128m
+    networks: [yblab-net]
+    command: [python, -u, /exporter.py]
+    volumes:
+      - ./monitoring/docker_stats_exporter.py:/exporter.py:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
 networks:
   yblab-net:
     name: yblab-net

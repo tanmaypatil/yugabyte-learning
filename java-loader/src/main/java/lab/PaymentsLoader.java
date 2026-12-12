@@ -6,6 +6,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -24,6 +25,7 @@ import java.util.List;
  * across all tservers, and prints which node each connection landed on.
  *
  * Config via env: YB_URL, ROWS (default 1_000_000), THREADS (8), BATCH (1000),
+ * Metrics for Prometheus on METRICS_PORT (9464, 0 = off): see Metrics (experiment 11).
  * SHAPE (narrow | wide | split | hybrid). narrow = the 12-column payments table (experiment 6);
  * wide, split and hybrid are the experiment 6b shapes (see WideRows).
  */
@@ -34,6 +36,7 @@ public final class PaymentsLoader {
                               trace_number, transaction_code, receiving_dfi, dfi_account,
                               amount_cents, individual_name)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (payment_id) DO NOTHING
         """;
 
     public static void main(String[] args) throws Exception {
@@ -51,6 +54,9 @@ public final class PaymentsLoader {
         cfg.setPassword(env("YB_PASSWORD", ""));  // lab cluster runs without auth
         cfg.setMaximumPoolSize(threads);
         cfg.setMinimumIdle(threads);
+        cfg.setPoolName("loader");
+        Metrics metrics = Metrics.start(Integer.parseInt(env("METRICS_PORT", "9464")));
+        if (metrics != null) cfg.setMetricRegistry(metrics.registry());   // hikaricp_connections_*
 
         try (HikariDataSource ds = new HikariDataSource(cfg)) {
             WideRows wide = shape.equals("narrow") ? null : WideRows.load(ds, shape);
@@ -63,28 +69,46 @@ public final class PaymentsLoader {
             long end = start + rows;
             LongAdder done = new LongAdder();
             LongAdder retries = new LongAdder();
+            LongAdder reconnects = new LongAdder();
             Map<String, LongAdder> perNode = new ConcurrentHashMap<>();
+            if (metrics != null) {
+                metrics.watch("loader.retries", "Batches retried on 40001 / 40P01", retries);
+                metrics.watch("loader.reconnects", "Connections replaced after their node went away", reconnects);
+            }
 
             ExecutorService pool = Executors.newFixedThreadPool(threads);
             long t0 = System.nanoTime();
             List<Future<?>> futures = new ArrayList<>();
             for (int t = 0; t < threads; t++) {
                 futures.add(pool.submit(() -> {
-                    try (Connection c = ds.getConnection()) {
-                        String node = serverAddr(c);
-                        c.setAutoCommit(false);
-                        try (PreparedStatement ps = c.prepareStatement(wide == null ? INSERT : wide.mainInsert());
-                             PreparedStatement ps2 = wide == null || wide.detailInsert() == null
-                                 ? null : c.prepareStatement(wide.detailInsert())) {
-                            long from;
-                            while ((from = next.getAndAdd(batch)) <= end) {
-                                long to = Math.min(from + batch - 1, end);
-                                if (wide == null) insertWithRetry(c, ps, from, to, retries);
-                                else wide.insertWithRetry(c, ps, ps2, from, to, retries);
-                                long n = to - from + 1;
-                                done.add(n);
-                                perNode.computeIfAbsent(node, k -> new LongAdder()).add(n);
+                    long from = next.getAndAdd(batch);
+                    int lost = 0;
+                    while (from <= end) {
+                        // One connection per thread; if its node dies, take a new one from the pool
+                        // (the smart driver routes it to a live node) and replay the batch in flight.
+                        try (Connection c = ds.getConnection()) {
+                            String node = serverAddr(c);
+                            c.setAutoCommit(false);
+                            try (PreparedStatement ps = c.prepareStatement(wide == null ? INSERT : wide.mainInsert());
+                                 PreparedStatement ps2 = wide == null || wide.detailInsert() == null
+                                     ? null : c.prepareStatement(wide.detailInsert())) {
+                                while (from <= end) {
+                                    long to = Math.min(from + batch - 1, end);
+                                    long b0 = System.nanoTime();
+                                    if (wide == null) insertWithRetry(c, ps, from, to, retries);
+                                    else wide.insertWithRetry(c, ps, ps2, from, to, retries);
+                                    if (metrics != null) metrics.batchDone(to - from + 1, System.nanoTime() - b0);
+                                    long n = to - from + 1;
+                                    done.add(n);
+                                    perNode.computeIfAbsent(node, k -> new LongAdder()).add(n);
+                                    from = next.getAndAdd(batch);
+                                }
                             }
+                        } catch (SQLException e) {
+                            if (!connectionLost(e) || ++lost > 30) throw e;
+                            reconnects.increment();
+                            System.out.printf("  connection lost (%s: %s), reconnecting%n", e.getSQLState(), e.getMessage());
+                            Thread.sleep(1000);
                         }
                     }
                     return null;
@@ -99,15 +123,19 @@ public final class PaymentsLoader {
                     }
                 } catch (InterruptedException ignored) { }
             });
-            for (Future<?> f : futures) f.get();
-            pool.shutdown();
-            progress.interrupt();
+            try {
+                for (Future<?> f : futures) f.get();
+            } finally {
+                pool.shutdownNow();   // a failed worker must not leave the others (and the JVM) running
+                progress.interrupt();
+            }
 
             double secs = (System.nanoTime() - t0) / 1e9;
-            System.out.printf("Done: %,d rows in %.1fs = %,.0f rows/s, %d retried batches%n",
-                done.sum(), secs, done.sum() / secs, retries.sum());
+            System.out.printf("Done: %,d rows in %.1fs = %,.0f rows/s, %d retried batches, %d reconnects%n",
+                done.sum(), secs, done.sum() / secs, retries.sum(), reconnects.sum());
             System.out.println("Rows written per node the connection landed on:");
             perNode.forEach((k, v) -> System.out.printf("  %-10s %,d%n", k, v.sum()));
+            if (metrics != null) metrics.linger(Integer.parseInt(env("METRICS_LINGER", "10")));
         }
     }
 
@@ -135,17 +163,44 @@ public final class PaymentsLoader {
                 ps.executeBatch();
                 c.commit();
                 return;
-            } catch (java.sql.SQLException e) {
+            } catch (SQLException e) {
+                if (!retryInPlace(e, attempt)) throw e;   // connection lost: the worker reconnects
                 c.rollback();
                 ps.clearBatch();
-                // 40001 serialization failure / 40P01 deadlock: safe to retry the whole batch.
-                String state = e.getSQLState();
-                boolean retryable = "40001".equals(state) || "40P01".equals(state);
-                if (!retryable || attempt >= 5) throw e;
                 retries.increment();
-                Thread.sleep(50L * attempt);
+                Thread.sleep(Math.min(100L * attempt, 2000));
             }
         }
+    }
+
+    /**
+     * Retry the batch on the same connection? Yes for transient errors: 40001 serialization,
+     * 40P01 deadlock, and server-side errors (XX..., 57..., 58...) such as an RPC timing out
+     * while a tablet leader fails over (experiment 11). No for data and SQL errors, and not
+     * when the connection itself is lost. Up to 10 attempts; replays are safe (ON CONFLICT).
+     */
+    static boolean retryInPlace(SQLException e, int attempt) {
+        if (connectionLost(e) || attempt >= 10) return false;
+        String st = e.getSQLState();
+        if (st == null) return false;
+        return st.equals("40001") || st.equals("40P01")
+            || st.startsWith("XX") || st.startsWith("57") || st.startsWith("58");
+    }
+
+    /**
+     * The connection or its node is gone: 08xxx (connection exception), 57P01 (server shutting down),
+     * or the pool's own "Connection is closed". Safe to replay the batch on a new connection because
+     * every INSERT is ON CONFLICT DO NOTHING: a batch that did commit before the failure is skipped.
+     */
+    static boolean connectionLost(SQLException e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof SQLException s) {
+                String st = s.getSQLState();
+                if (st != null && (st.startsWith("08") || st.equals("57P01"))) return true;
+                if (String.valueOf(s.getMessage()).contains("Connection is closed")) return true;
+            }
+        }
+        return false;
     }
 
     private static long maxId(HikariDataSource ds, String table) throws Exception {

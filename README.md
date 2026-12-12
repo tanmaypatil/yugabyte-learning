@@ -49,6 +49,7 @@ Do them in order. Each guide says what to run, what to look at, and how it maps 
 | 8 | [Colocated tables](experiments/08-colocation.md) | Many small reference tables in one tablet |
 | 9 | [Outbox + CDC](experiments/09-cdc-outbox.md) | Transactional outbox, logical replication slots, replay |
 | 10 | [Backup and PITR](experiments/10-backup-pitr.md) | Snapshot schedules, restore to a timestamp, `ysql_dump` |
+| 11 | [Observability](experiments/11-observability.md) | Prometheus + Grafana: DB, storage, cluster, container and app metrics on one timeline; a node kill watched live |
 
 **After the experiments:** read [YugabyteDB vs PostgreSQL](docs/yugabyte-vs-postgres.md). It covers every difference the lab shows, rules of thumb, and assignments.
 
@@ -72,6 +73,7 @@ scripts/
   create-wide.sh        experiment 6b tables and row generators
   load-wide.sh          experiment 6b server-side load of one shape
   table-size.sh         bytes per row on disk and logical, per table
+monitoring/             experiment 11: Prometheus config, Grafana dashboard, container-stats exporter
 sql/                    SQL used by the experiments
 experiments/            the guides
 java-loader/            Maven project for experiment 6
