@@ -3,11 +3,12 @@
 #   scripts/load-wide.sh wide 200000     # payments_wide
 #   scripts/load-wide.sh split 200000    # payments_core + payments_detail (all non-core in JSONB)
 #   scripts/load-wide.sh hybrid 200000   # payments_hybrid (dense columns + sparse JSONB)
+#   scripts/load-wide.sh typed 200000    # payments_tcore + payments_tdetail (no JSONB)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/env.sh
-shape="${1:?usage: load-wide.sh wide|split|hybrid N}"; total="${2:?usage: load-wide.sh wide|split|hybrid N}"; chunk=20000
-case "$shape" in wide) table=payments_wide ;; split) table=payments_core ;; *) table=payments_$shape ;; esac
+shape="${1:?usage: load-wide.sh wide|split|hybrid|typed N}"; total="${2:?usage: load-wide.sh wide|split|hybrid|typed N}"; chunk=20000
+case "$shape" in wide) table=payments_wide ;; split) table=payments_core ;; typed) table=payments_tcore ;; *) table=payments_$shape ;; esac
 start=$(ysql yb-1 -tAc "select coalesce(max(payment_id),0) from $table")
 done_rows=0; t0=$(date +%s.%N)
 while [ "$done_rows" -lt "$total" ]; do

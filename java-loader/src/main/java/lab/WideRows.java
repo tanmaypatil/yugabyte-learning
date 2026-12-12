@@ -17,10 +17,11 @@ import java.util.concurrent.atomic.LongAdder;
 import javax.sql.DataSource;
 
 /**
- * Experiment 6b rows for one of three shapes:
+ * Experiment 6b rows for one of four shapes:
  *   wide   payments_wide (every field a column)
  *   split  payments_core + payments_detail (every non-core field in one JSONB)
  *   hybrid payments_hybrid (dense fields as columns, sparse groups in one JSONB column)
+ *   typed  payments_tcore + payments_tdetail (split without JSONB: every detail field a typed column)
  *
  * Reads the column list from information_schema and builds each value from the payment id
  * and the column's position in payments_wide, with the same rules as lab_fill_expr() in
@@ -32,26 +33,26 @@ final class WideRows {
 
     private final String shape;
     private final List<Col> all;      // payments_wide columns
-    private final List<Col> core;     // real columns written to the main table (split, hybrid)
-    private final List<Col> detail;   // the rest, written as JSON (split, hybrid)
+    private final List<Col> core;     // real columns written to the main table (split, hybrid, typed)
+    private final List<Col> detail;   // the rest: JSON (split, hybrid) or payments_tdetail columns (typed)
 
     private WideRows(String shape, List<Col> all, List<Col> core, List<Col> detail) {
         this.shape = shape; this.all = all; this.core = core; this.detail = detail;
     }
 
     static WideRows load(DataSource ds, String shape) throws SQLException {
-        if (!List.of("wide", "split", "hybrid").contains(shape))
-            throw new IllegalArgumentException("SHAPE must be narrow, wide, split or hybrid, got " + shape);
+        if (!List.of("wide", "split", "hybrid", "typed").contains(shape))
+            throw new IllegalArgumentException("SHAPE must be narrow, wide, split, hybrid or typed, got " + shape);
         List<Col> all = columns(ds, "payments_wide");
         Set<String> coreNames = new HashSet<>();
-        for (Col c : columns(ds, shape.equals("hybrid") ? "payments_hybrid" : "payments_core")) coreNames.add(c.name());
+        for (Col c : columns(ds, switch (shape) { case "hybrid" -> "payments_hybrid"; case "typed" -> "payments_tcore"; default -> "payments_core"; })) coreNames.add(c.name());
         List<Col> core = new ArrayList<>(), detail = new ArrayList<>();
         for (Col c : all) (coreNames.contains(c.name()) ? core : detail).add(c);
         return new WideRows(shape, all, core, detail);
     }
 
     String mainTable() {
-        return switch (shape) { case "wide" -> "payments_wide"; case "split" -> "payments_core"; default -> "payments_hybrid"; };
+        return switch (shape) { case "wide" -> "payments_wide"; case "split" -> "payments_core"; case "typed" -> "payments_tcore"; default -> "payments_hybrid"; };
     }
 
     String mainInsert() {
@@ -67,6 +68,11 @@ final class WideRows {
     }
 
     String detailInsert() {
+        if (shape.equals("typed")) {
+            StringBuilder names = new StringBuilder("payment_id"), marks = new StringBuilder("?");
+            for (Col c : detail) { names.append(", ").append(c.name()); marks.append(", ?"); }
+            return "INSERT INTO payments_tdetail (" + names + ") VALUES (" + marks + ") ON CONFLICT (payment_id) DO NOTHING";
+        }
         return shape.equals("split") ? "INSERT INTO payments_detail (payment_id, detail) VALUES (?, ?::jsonb) ON CONFLICT (payment_id) DO NOTHING" : null;
     }
 
@@ -89,7 +95,9 @@ final class WideRows {
                     ps.addBatch();
                     if (ps2 != null) {
                         ps2.setLong(1, id);
-                        ps2.setString(2, json(id));
+                        if (shape.equals("typed"))
+                            for (int i = 0; i < detail.size(); i++) bind(ps2, i + 2, detail.get(i), id);
+                        else ps2.setString(2, json(id));
                         ps2.addBatch();
                     }
                 }

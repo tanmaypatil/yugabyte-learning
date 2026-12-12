@@ -1,6 +1,6 @@
 -- Experiment 6b: helper functions that generate synthetic rows for the 6b tables.
 -- Each value is built from a row id and the column's position in its table. The Java loader
--- (SHAPE=wide|split) follows the same rules, so SQL and Java loads write the same data:
+-- (SHAPE=wide|split|hybrid|typed) follows the same rules, so SQL and Java loads write the same data:
 --   iat_ on 2% of rows, ret_ on 5%, noc_ on 1%, add_ on 25%, ext_attr_ on 30%; NULL otherwise.
 --   varchar(n) is filled to about 2/3 of n, char(n) to n.
 --   1 file = 100,000 payments, 1 batch = 1,000 payments.
@@ -66,8 +66,9 @@ $$;
 --   'wide'   payments_wide
 --   'split'  payments_core + payments_detail (every non-core column in JSONB)
 --   'hybrid' payments_hybrid (dense columns + sparse JSONB)
+--   'typed'  payments_tcore + payments_tdetail (like split, but every detail field a typed column)
 CREATE OR REPLACE FUNCTION lab_load(shape text, start bigint, n bigint) RETURNS void LANGUAGE plpgsql AS $$
-DECLARE core text; dense text; gen text;
+DECLARE core text; dense text; det text; gen text;
 BEGIN
   PERFORM lab_load_headers(start + 1, start + n);
   gen := format('SELECT %s FROM generate_series(%s::bigint + 1, %s::bigint + %s) id', lab_select('payments_wide'), start, start, n);
@@ -85,7 +86,13 @@ BEGIN
                     INSERT INTO payments_hybrid (%s, sparse)
                     SELECT %s, jsonb_strip_nulls(to_jsonb(w) - %L::text[]) FROM w',
                    gen, dense, dense, string_to_array(replace(dense, '"', ''), ', '));
+  ELSIF shape = 'typed' THEN
+    core := lab_cols('payments_tcore');
+    det  := lab_cols('payments_tdetail');
+    EXECUTE format('WITH w AS (%s), c AS (INSERT INTO payments_tcore (%s) SELECT %s FROM w)
+                    INSERT INTO payments_tdetail (%s) SELECT %s FROM w',
+                   gen, core, core, det, det);
   ELSE
-    RAISE EXCEPTION 'shape must be wide, split or hybrid, got %', shape;
+    RAISE EXCEPTION 'shape must be wide, split, hybrid or typed, got %', shape;
   END IF;
 END $$;
