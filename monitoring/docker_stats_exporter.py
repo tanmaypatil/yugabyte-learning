@@ -30,9 +30,10 @@ def api(path):
         c.close()
 
 
-def one(cid):
+def one(cid, name):
+    # Take the name from /containers/json: newer Docker Engine versions (e.g. Docker Desktop)
+    # no longer include "name" in the stats response.
     s = api(f"/containers/{cid}/stats?stream=false&one-shot=true")
-    name = s.get("name", "").lstrip("/")
     mem = s.get("memory_stats", {})
     st = mem.get("stats", {})
     working = mem.get("usage", 0) - st.get("inactive_file", st.get("total_inactive_file", 0))
@@ -56,8 +57,8 @@ def refresh():
     pool = ThreadPoolExecutor(16)
     while True:
         try:
-            ids = [c["Id"] for c in api("/containers/json")]
-            rows = [r for r in pool.map(lambda i: _safe(one, i), ids) if r]
+            found = [(c["Id"], c["Names"][0].lstrip("/")) for c in api("/containers/json")]
+            rows = [r for r in pool.map(lambda c: _safe(one, *c), found) if r]
             out = []
             for metric in (rows[0][1] if rows else {}):
                 kind = "counter" if metric.endswith("_total") else "gauge"
