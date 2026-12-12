@@ -1,0 +1,29 @@
+# Experiment 11: what Prometheus scrapes, every 5 s, inside the yblab-net Docker network.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  # Tablet servers: storage, Raft, write RPCs, memory, tablets and leaders.
+  - job_name: yb-tserver
+    metrics_path: /prometheus-metrics
+    static_configs:
+      - targets: [yb-1:9000, yb-2:9000, yb-3:9000]
+  # Masters: cluster metadata, load balancer.
+  - job_name: yb-master
+    metrics_path: /prometheus-metrics
+    static_configs:
+      - targets: [yb-1:7000, yb-2:7000, yb-3:7000]
+  # YSQL layer: statements and their latency, per node.
+  - job_name: yb-ysql
+    metrics_path: /prometheus-metrics
+    static_configs:
+      - targets: [yb-1:13000, yb-2:13000, yb-3:13000]
+  # Containers: CPU, memory, network and disk I/O (monitoring/docker_stats_exporter.py).
+  - job_name: docker
+    static_configs:
+      - targets: [docker-stats:9417]
+  # The Java loader while it runs (scripts/run-loader.sh). Down between runs: that's expected.
+  - job_name: loader
+    static_configs:
+      - targets: [yblab-loader:9464]

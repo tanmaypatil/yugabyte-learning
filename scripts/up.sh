@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Start the 3-node RF3 lab cluster and wait until it is ready.
+#   scripts/up.sh                 # cluster only
+#   scripts/up.sh --monitoring    # plus Prometheus, Grafana and a container-stats exporter (experiment 11)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/env.sh
 [ -f .env ] && set -a && source .env && set +a
 
-docker compose up -d
+profile=()
+[ "${1:-}" = "--monitoring" ] && profile=(--profile monitoring)
+docker compose ${profile[@]+"${profile[@]}"} up -d   # (macOS bash 3.2-safe empty array)
 
 echo "Waiting for 3 voting masters and 3 ALIVE tablet servers..."
 ready=0
@@ -39,3 +43,10 @@ Cluster is up (RF3, one replica per zone).
 
 Tear down when done:  scripts/teardown.sh
 MSG
+if [ -n "${profile[*]+x}" ]; then cat <<MSG
+
+Monitoring (experiment 11):
+  Grafana        http://localhost:3000   (dashboard "YugabyteDB lab", no login)
+  Prometheus     http://localhost:9090
+MSG
+fi

@@ -62,11 +62,12 @@ final class WideRows {
             names.append(c.name()); marks.append('?');
         }
         if (shape.equals("hybrid")) { names.append(", sparse"); marks.append(", ?::jsonb"); }
-        return "INSERT INTO " + mainTable() + " (" + names + ") VALUES (" + marks + ")";
+        // ON CONFLICT: a batch replayed after a lost connection may already be committed.
+        return "INSERT INTO " + mainTable() + " (" + names + ") VALUES (" + marks + ") ON CONFLICT (payment_id) DO NOTHING";
     }
 
     String detailInsert() {
-        return shape.equals("split") ? "INSERT INTO payments_detail (payment_id, detail) VALUES (?, ?::jsonb)" : null;
+        return shape.equals("split") ? "INSERT INTO payments_detail (payment_id, detail) VALUES (?, ?::jsonb) ON CONFLICT (payment_id) DO NOTHING" : null;
     }
 
     /** File and batch header rows, once each, via the same SQL function the SQL loader uses. */
@@ -97,11 +98,10 @@ final class WideRows {
                 c.commit();
                 return;
             } catch (SQLException e) {
+                if (!PaymentsLoader.retryInPlace(e, attempt)) throw e;
                 c.rollback(); ps.clearBatch(); if (ps2 != null) ps2.clearBatch();
-                String state = e.getSQLState();
-                if (!("40001".equals(state) || "40P01".equals(state)) || attempt >= 5) throw e;
                 retries.increment();
-                Thread.sleep(50L * attempt);
+                Thread.sleep(Math.min(100L * attempt, 2000));
             }
         }
     }
