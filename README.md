@@ -44,6 +44,7 @@ Do them in order. Each guide says what to run, what to look at, and how it maps 
 | 4 | [EXPLAIN (ANALYZE, DIST)](experiments/04-explain-analyze-dist.md) | Storage RPCs per plan, hash vs range, covering indexes |
 | 5 | [Hot-row contention](experiments/05-hot-row-contention.md) | Clearing-account updates per payment (~30 TPS) vs summary posting (~400 TPS) |
 | 6 | [Java smart-driver loader](experiments/06-java-smart-driver-loader.md) (optional) | `jdbc-yugabytedb` load balancing, batching, retries |
+| 6b | [Wide payments](experiments/06b-wide-payments.md) | A real ~250-column payment: header tables, wide vs core + JSONB vs hybrid, load speed, bytes per row, query costs |
 | 7 | [Geo-partitioning](experiments/07-geo-partitioning.md) | Tablespaces, leader preference, data residency, home region per originator |
 | 8 | [Colocated tables](experiments/08-colocation.md) | Many small reference tables in one tablet |
 | 9 | [Outbox + CDC](experiments/09-cdc-outbox.md) | Transactional outbox, logical replication slots, replay |
@@ -57,7 +58,7 @@ Numbers in the guides come from a test run on a 4 vCPU Linux box. Yours will dif
 
 ```
 docker-compose.yml      3 yugabyted nodes, one per zone, lab flags (lowered split thresholds)
-.env.example            image tag and per-node memory limit
+.env.example            image tag, per-node memory limit, per-process memory budget
 scripts/
   up.sh / teardown.sh   create / destroy the cluster
   env.sh                `source` it for the ysql and ybadmin helpers
@@ -67,7 +68,10 @@ scripts/
   hot-row.sh            experiment 5 benchmark (ysql_bench)
   create-payments.sh    (re)create payments with N tablets
   cdc-watch.sh          experiment 9 change stream viewer
-  run-loader.sh         experiment 6 Java loader, run inside the Docker network
+  run-loader.sh         experiment 6 Java loader, run inside the Docker network (SHAPE= for 6b)
+  create-wide.sh        experiment 6b tables and row generators
+  load-wide.sh          experiment 6b server-side load of one shape
+  table-size.sh         bytes per row on disk and logical, per table
 sql/                    SQL used by the experiments
 experiments/            the guides
 java-loader/            Maven project for experiment 6

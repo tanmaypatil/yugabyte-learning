@@ -17,10 +17,14 @@ x-yb-node: &yb-node
   environment:
     # Master flags: make auto-splitting visible at lab scale (defaults are 512 MB / 10 GB).
     MASTER_FLAGS: >-
-      enable_automatic_tablet_splitting=true,tablet_split_low_phase_size_threshold_bytes=4194304,tablet_split_high_phase_size_threshold_bytes=16777216,tablet_split_low_phase_shard_count_per_node=4,tablet_split_high_phase_shard_count_per_node=8,tablet_force_split_threshold_bytes=67108864
+      enable_automatic_tablet_splitting=true,tablet_split_low_phase_size_threshold_bytes=4194304,tablet_split_high_phase_size_threshold_bytes=16777216,tablet_split_low_phase_shard_count_per_node=4,tablet_split_high_phase_shard_count_per_node=8,tablet_force_split_threshold_bytes=67108864,memory_limit_hard_bytes=${YB_MASTER_MEM_BYTES:-268435456}
     # TServer flags: small memtables so data reaches SST files (splitting only counts SST size).
+    # memory_limit_hard_bytes (both processes): YugabyteDB sizes its memory, including the block
+    # cache, from the machine's RAM, not the container's mem_limit. Without these limits a node
+    # believes it has the whole Docker VM, fills its cache past 2 GB and is OOM-killed.
+    # Defaults: master 256 MiB + tserver 1 GiB, leaving ~768 MiB of the 2 GB for YSQL backends.
     TSERVER_FLAGS: >-
-      memstore_size_mb=8,yb_enable_read_committed_isolation=true
+      memstore_size_mb=8,yb_enable_read_committed_isolation=true,memory_limit_hard_bytes=${YB_TSERVER_MEM_BYTES:-1073741824}
 
 services:
   yb-1:
