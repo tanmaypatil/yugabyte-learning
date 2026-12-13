@@ -68,7 +68,7 @@ That takes about 1 to 2 minutes. While it runs, set the dashboard to "Last 5 min
 ```bash
 scripts/create-wide.sh
 SHAPE=wide ROWS=600000 scripts/run-loader.sh > /tmp/load.log 2>&1 &
-until grep -q '^Loading' /tmp/load.log; do sleep 1; done   # Maven build done, rows flowing
+until grep -q '^Loading' /tmp/load.log; do sleep 1; done
 sleep 15; echo "stopping yb-3";  docker stop yb-3
 sleep 30; echo "starting yb-3";  docker start yb-3
 wait

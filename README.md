@@ -14,6 +14,8 @@ Everything is disposable. `scripts/up.sh` builds the cluster in about a minute a
 
 On an 8 GB Mac, set `YB_MEM_LIMIT=1500m` in `.env` (copy `.env.example`) and close other apps.
 
+**zsh (the macOS default shell):** the guides' commands have `# comments` at the end of some lines. zsh rejects those when you paste them (`parse error near '#'`) unless you turn comments on once: `echo 'setopt interactivecomments' >> ~/.zshrc && source ~/.zshrc`.
+
 ## Quick start
 
 ```bash
