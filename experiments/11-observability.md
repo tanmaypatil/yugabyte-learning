@@ -67,12 +67,18 @@ That takes about 1 to 2 minutes. While it runs, set the dashboard to "Last 5 min
 
 ```bash
 scripts/create-wide.sh
-SHAPE=wide ROWS=250000 scripts/run-loader.sh &
-sleep 45; docker stop yb-3          # about a third of the way in
-sleep 40; docker start yb-3
+SHAPE=wide ROWS=600000 scripts/run-loader.sh > /tmp/load.log 2>&1 &
+until grep -q '^Loading' /tmp/load.log; do sleep 1; done   # Maven build done, rows flowing
+sleep 15; echo "stopping yb-3";  docker stop yb-3
+sleep 30; echo "starting yb-3";  docker start yb-3
 wait
+tail -8 /tmp/load.log
 source scripts/env.sh; ysql yb-1 -c "select count(*), count(distinct payment_id) from payments_wide"
 ```
+
+The kill is timed from the loader's `Loading` line, not from the start of the script: the Maven build takes a variable amount of time, and a fast machine (a MacBook loads wide rows at about 12k rows/s) would otherwise finish before the kill. Watch the log live in another tab with `tail -f /tmp/load.log`. If the load still ends before yb-3 is back, raise `ROWS`. 600k wide rows take about 4 GB of disk across the three nodes; `scripts/teardown.sh` frees it.
+
+The test run below used 250k rows on a slower cloud box, with the kill 45 s after the start.
 
 In a test run, the loader printed:
 
@@ -83,7 +89,7 @@ In a test run, the loader printed:
 Done: 250,000 rows in 79.5s = 3,145 rows/s, 3 retried batches, 3 reconnects
 ```
 
-and the count was **exactly 250,000 rows, 250,000 distinct**. What to look at on the dashboard:
+and the count was **exactly 250,000 rows, 250,000 distinct**. Your count should equal `ROWS` exactly. What to look at on the dashboard:
 
 1. **Write RPC latency p99 spikes** at the kill. Writes to yb-3's tablets wait until Raft elects new leaders and the old leaders' leases expire. Experiment 3 measured that stall at about 16 s.
 2. **Leaders per node:** yb-3's leaders move to yb-1 and yb-2. After yb-3 returns, the load balancer moves some back over the next minute.
