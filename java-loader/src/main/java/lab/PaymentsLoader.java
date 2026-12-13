@@ -26,8 +26,8 @@ import java.util.List;
  *
  * Config via env: YB_URL, ROWS (default 1_000_000), THREADS (8), BATCH (1000),
  * Metrics for Prometheus on METRICS_PORT (9464, 0 = off): see Metrics (experiment 11).
- * SHAPE (narrow | wide | split | hybrid). narrow = the 12-column payments table (experiment 6);
- * wide, split and hybrid are the experiment 6b shapes (see WideRows).
+ * SHAPE (narrow | wide | split | hybrid | typed). narrow = the 12-column payments table (experiment 6);
+ * wide, split, hybrid and typed are the experiment 6b shapes (see WideRows).
  */
 public final class PaymentsLoader {
 
